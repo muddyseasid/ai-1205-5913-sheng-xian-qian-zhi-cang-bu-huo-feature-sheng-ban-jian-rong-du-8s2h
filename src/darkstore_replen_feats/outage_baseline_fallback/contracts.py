@@ -9,6 +9,7 @@ DEGR_HEARTBEAT_SILENT = "DEGR_HEARTBEAT_SILENT"
 DEGR_EMPTY_STREAM = "DEGR_EMPTY_STREAM"
 DEGR_PARTIAL_IMPUTE = "DEGR_PARTIAL_IMPUTE"
 DEGR_CONTRACT_STALE = "DEGR_CONTRACT_STALE"
+DEGR_STALE_SIGNAL_BLEND = "DEGR_STALE_SIGNAL_BLEND"
 
 PRIOR_METRIC_KEYS: tuple[str, ...] = (
     "net_velocity_units_hr",
@@ -44,6 +45,12 @@ class FallbackDecision:
     imputed_fields: tuple[str, ...] = field(default_factory=tuple)
     active_config_hash: str = ""
     heartbeat_lag_seconds: float = 0.0
+    # Trust weight in [0.0, 1.0] applied to pre-cutoff residual live signals. A value
+    # of 1.0 means fully live telemetry; 0.0 means the regional prior dominates.
+    stale_signal_trust: float = 1.0
+    # Config hash carried by the observed events when it differs from the active
+    # contract. Empty when observations are on the active contract or absent.
+    observed_config_hash: str = ""
 
     def to_dict(self) -> dict[str, object]:
         """Serialize fallback decision for audit and API responses."""
@@ -55,6 +62,8 @@ class FallbackDecision:
             "prior_tier": self.prior_tier,
             "imputed_fields": list(self.imputed_fields),
             "active_config_hash": self.active_config_hash,
+            "observed_config_hash": self.observed_config_hash,
             "heartbeat_lag_seconds": round(self.heartbeat_lag_seconds, 2),
+            "stale_signal_trust": round(self.stale_signal_trust, 6),
             "resolved_metrics": {k: round(v, 6) for k, v in self.resolved_metrics.items()},
         }

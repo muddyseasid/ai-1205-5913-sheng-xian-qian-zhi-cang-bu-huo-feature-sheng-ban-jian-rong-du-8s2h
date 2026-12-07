@@ -52,6 +52,12 @@ class SkuVelocityIngestService:
             window_end=payload.get("window_end"),
             decision_ts=payload.get("decision_ts"),
         )
+        # Heartbeat silence lag is anchored to the Point-in-Time decision_ts whenever
+        # one is supplied, so outage determination never observes post-decision data.
+        decision_ts = payload.get("decision_ts")
+        heartbeat_reference = (
+            parse_utc_timestamp(decision_ts) if decision_ts else window.end_ts
+        )
         raw_events = payload.get("events") or ()
         raw_heartbeats = payload.get("heartbeats") or ()
         raw_targets = payload.get("targets") or ()
@@ -60,6 +66,7 @@ class SkuVelocityIngestService:
             window=window,
             raw_heartbeats=raw_heartbeats,
             raw_targets=raw_targets,
+            heartbeat_reference_ts=heartbeat_reference,
         )
 
     def group_events_by_entity(

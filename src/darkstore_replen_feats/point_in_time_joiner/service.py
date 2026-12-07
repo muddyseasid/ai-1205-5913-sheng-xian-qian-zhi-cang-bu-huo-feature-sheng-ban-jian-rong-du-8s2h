@@ -47,8 +47,15 @@ class PointInTimeJoinerService:
         decision_ts_str: str,
         explicit_events: Sequence[SkuVelocityEvent] | None = None,
         explicit_targets: Sequence[ReplenTargetSpec] | None = None,
+        observed_config_hashes: Mapping[str, str] | None = None,
     ) -> AssembledFeatureFrame:
-        """Assemble a full replenishment feature frame strictly up to decision_ts."""
+        """Assemble a full replenishment feature frame strictly up to decision_ts.
+
+        ``observed_config_hashes`` maps darkstore_id -> fingerprint carried by that
+        store's telemetry. When it differs from the active contract hash, rows are
+        re-bridged and re-scored under the new contract while the legacy fingerprint
+        is retained on each row for lineage and alerting.
+        """
         decision_dt = parse_utc_timestamp(decision_ts_str)
         candidate_events = (
             list(explicit_events)
@@ -67,6 +74,7 @@ class PointInTimeJoinerService:
         for target in targets:
             entity_events = grouped.get(target.entity_key(), ())
             heartbeat = ingest_summary.heartbeats.get(target.darkstore_id)
+            observed_hash = (observed_config_hashes or {}).get(target.darkstore_id)
             row = assemble_isolated_target_row(
                 target=target,
                 entity_events=entity_events,
@@ -75,6 +83,7 @@ class PointInTimeJoinerService:
                 bridge_service=self.bridge_service,
                 welford_service=self.welford_service,
                 fallback_service=self.fallback_service,
+                observed_config_hash=observed_hash,
             )
             rows.append(row)
 
@@ -105,6 +114,7 @@ class PointInTimeJoinerService:
         entity_events: Sequence[SkuVelocityEvent],
         decision_ts_str: str,
         heartbeats: Mapping[str, object] | None = None,
+        observed_config_hash: str | None = None,
     ) -> AssembledFeatureRow:
         """Assemble a single darkstore-SKU row independently for batch=1 invariance checks."""
         decision_dt = parse_utc_timestamp(decision_ts_str)
@@ -117,4 +127,5 @@ class PointInTimeJoinerService:
             bridge_service=self.bridge_service,
             welford_service=self.welford_service,
             fallback_service=self.fallback_service,
+            observed_config_hash=observed_config_hash,
         )

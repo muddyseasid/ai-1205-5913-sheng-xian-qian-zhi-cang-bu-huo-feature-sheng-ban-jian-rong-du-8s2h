@@ -10,15 +10,15 @@
 - `sku_velocity_ingest`：前置仓 SKU 动销/库存/损耗流解析、半开区间 `[start, end)` 划分与空批次保护。
 - `binning_schema_bridge`：v1/v2/v3 列改名映射与单调分箱桥接，强绑定活跃 `config_hash`。
 - `welford_scaler_ops`：Welford 单趟在线均值方差计算与 Chan 并行归并，免疫 `1e5` 大常数偏移消去与零方差除零。
-- `outage_baseline_fallback`：心跳断流或流缺失时按 `(city_region, temp_zone, sku_category) -> (city_region, temp_zone) -> (temp_zone)` 三级基线兜底，联动 `config_hash` 失效清理缓存。
-- `point_in_time_joiner`：严格截止时刻 `event_ts < decision_ts` 特征连接，保证 `batch=1` 与 `batch=N` 单行特征字节级一致。
+- `outage_baseline_fallback`：心跳断流或流缺失时按 `(city_region, temp_zone, sku_category) -> (city_region, temp_zone) -> (temp_zone)` 三级基线兜底；断流但有残留动销时按决策时刻衰减的 `stale_signal_trust` 做先验-观测加权混合（`DEGR_STALE_SIGNAL_BLEND`），既保留刚出现的爆单又抑制长期残缺信号，并联动 `config_hash` 失效清理缓存。
+- `point_in_time_joiner`：严格截止时刻 `event_ts < decision_ts` 特征连接，心跳滞后统一重锚到 `decision_ts`；补货紧迫度融合库存覆盖、速度 z-score 爆单信号、效期与分箱并随断流信任度收缩，保证 `batch=1` 与 `batch=N` 单行特征字节级一致；契约漂移行按新契约重算并保留 `observed_config_hash` 旧指纹。
 - `replen_contract_store`：SQLite WAL CAS 乐观锁契约升级/回退、生效区间重叠拦截及跨模块 `config_hash` 广播。
-- `replen_frame_audit`：补货特征帧血缘台账、兜底占比告警与原子 JSON 快照导出。
+- `replen_frame_audit`：补货特征帧血缘台账、兜底占比告警、`(city_region, temp_zone)` 全断强制告警（即使全站兜底占比低于阈值）与原子 JSON 快照导出。
 
 ## 快速运行
 
 ```bash
-# 运行全部 48 项单元与端到端测试
+# 运行全部 65 项单元与端到端测试
 PYTHONPATH=src python3 -m unittest discover -s tests -p "test_*.py" -v
 
 # 运行 CLI 演示与降级断流场景

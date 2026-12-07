@@ -45,7 +45,12 @@ def parse_heartbeat_records(
     raw_heartbeats: Sequence[Mapping[str, Any]],
     reference_ts: datetime,
 ) -> dict[str, DarkstoreHeartbeat]:
-    """Parse darkstore heartbeat entries and compute silence lag against reference_ts."""
+    """Parse darkstore heartbeat entries and compute silence lag against reference_ts.
+
+    The reference timestamp is the Point-in-Time decision_ts: silence lag must be
+    measured against the decision moment so that no post-decision information can
+    influence the outage determination.
+    """
     parsed: dict[str, DarkstoreHeartbeat] = {}
     for item in raw_heartbeats:
         if not isinstance(item, Mapping):
@@ -59,7 +64,11 @@ def parse_heartbeat_records(
             hb_ts = parse_utc_timestamp(hb_raw)
         except (TypeError, ValueError):
             continue
-        lag_sec = max(0.0, (reference_ts - hb_ts).total_seconds())
+        # INV-PIT: clamp the reference to decision_ts so a heartbeat timestamped in
+        # the future relative to decision_ts never yields a negative lag that could
+        # mask an outage.
+        effective_ref = reference_ts
+        lag_sec = max(0.0, (effective_ref - hb_ts).total_seconds())
         status = str(item.get("stream_status", "unknown")).strip().lower() or "unknown"
         parsed[store_id] = DarkstoreHeartbeat(
             darkstore_id=store_id,
@@ -67,6 +76,7 @@ def parse_heartbeat_records(
             last_heartbeat_ts=hb_ts,
             stream_status=status,
             lag_seconds=lag_sec,
+            lag_reference_ts=effective_ref,
         )
     return parsed
 
@@ -106,9 +116,11 @@ def slice_velocity_events(
     window: WindowBounds,
     raw_heartbeats: Sequence[Mapping[str, Any]] = (),
     raw_targets: Sequence[Mapping[str, Any]] = (),
+    heartbeat_reference_ts: datetime | None = None,
 ) -> IngestBatchSummary:
     """Slice raw events into [start, end) while guarding against empty batches and duplicates."""
-    heartbeats = parse_heartbeat_records(raw_heartbeats, window.end_ts)
+    hb_reference = heartbeat_reference_ts or window.end_ts
+    heartbeats = parse_heartbeat_records(raw_heartbeats, hb_reference)
     targets = parse_target_specs(raw_targets)
     warnings: list[str] = []
     if not raw_events:

@@ -73,6 +73,10 @@ class ReplenPipelineRuntime:
             prior_payload=prior_payload,
             max_silence_sec=float(self.policies.get("heartbeat_max_silence_sec", 180)),
             active_config_hash=self.bridge_service.active_config_hash,
+            stale_blend_window_sec=float(
+                self.policies.get("stale_signal_blend_window_sec", 900)
+            ),
+            min_stale_trust=float(self.policies.get("min_stale_signal_trust", 0.15)),
         )
         self.audit_service = ReplenFrameAuditService(
             db=self.db,
@@ -99,9 +103,11 @@ class ReplenPipelineRuntime:
         decision_ts_str = str(
             payload.get("decision_ts") or payload.get("window_end") or summary.window.end_ts.isoformat()
         )
+        observed_hashes = self._extract_observed_config_hashes(payload)
         frame = self.pit_joiner.assemble_frame(
             ingest_summary=summary,
             decision_ts_str=decision_ts_str,
+            observed_config_hashes=observed_hashes,
         )
         audit_record = self.audit_service.record_frame(frame)
         return {
@@ -114,6 +120,28 @@ class ReplenPipelineRuntime:
                 "replen_frame_audit": self.audit_service.active_config_hash,
             },
         }
+
+    @staticmethod
+    def _extract_observed_config_hashes(
+        payload: Mapping[str, Any],
+    ) -> dict[str, str]:
+        """Read per-darkstore observed fingerprints from either map or heartbeat entries."""
+        observed: dict[str, str] = {}
+        raw_map = payload.get("observed_config_hashes")
+        if isinstance(raw_map, Mapping):
+            for store_id, config_hash in raw_map.items():
+                store_key = str(store_id).strip()
+                hash_value = str(config_hash).strip()
+                if store_key and hash_value:
+                    observed[store_key] = hash_value
+        for item in payload.get("heartbeats") or ():
+            if not isinstance(item, Mapping):
+                continue
+            store_id = str(item.get("darkstore_id", "")).strip()
+            config_hash = str(item.get("observed_config_hash", "")).strip()
+            if store_id and config_hash and store_id not in observed:
+                observed[store_id] = config_hash
+        return observed
 
     def upgrade_contract(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         """Upgrade active contract via WAL CAS and broadcast config_hash."""

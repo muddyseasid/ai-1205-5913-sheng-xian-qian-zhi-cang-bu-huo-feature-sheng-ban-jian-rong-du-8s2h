@@ -47,13 +47,19 @@ class WindowBounds:
 
 @dataclass(frozen=True)
 class DarkstoreHeartbeat:
-    """Darkstore telemetry heartbeat status snapshot."""
+    """Darkstore telemetry heartbeat status snapshot.
+
+    ``lag_reference_ts`` records the Point-in-Time decision timestamp against which
+    ``lag_seconds`` was computed, making the outage determination auditable and
+    guaranteeing no post-decision information leaks into the silence judgement.
+    """
 
     darkstore_id: str
     city_region: str
     last_heartbeat_ts: datetime
     stream_status: str
     lag_seconds: float
+    lag_reference_ts: datetime | None = None
 
 
 @dataclass(frozen=True)

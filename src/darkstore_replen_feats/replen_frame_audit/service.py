@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -75,16 +76,22 @@ class ReplenFrameAuditService:
                 "frames_audited": 0,
                 "avg_fallback_ratio": 0.0,
                 "alerts_triggered": 0,
+                "alert_reason_counts": {},
                 "active_config_hash": self._active_config_hash,
             }
         total_rows = sum(r.total_rows for r in records)
         total_fb = sum(r.fallback_rows for r in records)
         avg_ratio = (total_fb / total_rows) if total_rows > 0 else 0.0
         alerts = sum(1 for r in records if r.alert_triggered)
+        reason_counter: Counter[str] = Counter()
+        for rec in records:
+            for reason in rec.alert_reasons:
+                reason_counter[reason] += 1
         return {
             "frames_audited": len(records),
             "avg_fallback_ratio": round(avg_ratio, 6),
             "alerts_triggered": alerts,
+            "alert_reason_counts": dict(sorted(reason_counter.items())),
             "active_config_hash": self._active_config_hash,
         }
 

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
+
+ALERT_FALLBACK_RATIO = "ALERT_FALLBACK_RATIO"
+ALERT_CONFIG_HASH_MISMATCH = "ALERT_CONFIG_HASH_MISMATCH"
+ALERT_REGION_TEMP_ZONE_FULL_OUTAGE = "ALERT_REGION_TEMP_ZONE_FULL_OUTAGE"
 
 
 @dataclass(frozen=True)
@@ -21,6 +25,7 @@ class FrameAuditRecord:
     degradation_counts: dict[str, int]
     lineage_summary: dict[str, Any]
     created_at: str
+    alert_reasons: tuple[str, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize audit record into JSON-compatible dict."""
@@ -33,6 +38,7 @@ class FrameAuditRecord:
             "fallback_rows": self.fallback_rows,
             "fallback_ratio": round(self.fallback_ratio, 6),
             "alert_triggered": self.alert_triggered,
+            "alert_reasons": list(self.alert_reasons),
             "degradation_counts": dict(self.degradation_counts),
             "lineage_summary": dict(self.lineage_summary),
             "created_at": self.created_at,

@@ -1,5 +1,7 @@
 {
   "heartbeat_max_silence_sec": 180,
+  "stale_signal_blend_window_sec": 900,
+  "min_stale_signal_trust": 0.15,
   "outage_fallback_order": [
     "city_region_temp_zone_category",
     "city_region_temp_zone",
@@ -11,6 +13,7 @@
     "EMPTY_STREAM": "DEGR_EMPTY_STREAM",
     "PARTIAL_IMPUTE": "DEGR_PARTIAL_IMPUTE",
     "CONTRACT_STALE": "DEGR_CONTRACT_STALE",
+    "STALE_SIGNAL_BLEND": "DEGR_STALE_SIGNAL_BLEND",
     "FUTURE_LEAK_DROPPED": "DEGR_FUTURE_LEAK_DROPPED"
   },
   "strict_pit_cutoff": true,

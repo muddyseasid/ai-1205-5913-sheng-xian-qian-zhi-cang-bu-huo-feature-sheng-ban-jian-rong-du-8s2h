@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -12,11 +12,48 @@ from darkstore_replen_feats.core.replen_wal_db import (
     atomic_write_json,
     utc_now_iso,
 )
+from darkstore_replen_feats.outage_baseline_fallback.contracts import DEGR_HEARTBEAT_SILENT
 from darkstore_replen_feats.point_in_time_joiner.contracts import AssembledFeatureFrame
 from darkstore_replen_feats.replen_frame_audit.contracts import (
+    ALERT_CONFIG_HASH_MISMATCH,
+    ALERT_FALLBACK_RATIO,
+    ALERT_REGION_TEMP_ZONE_FULL_OUTAGE,
     AuditExportReport,
     FrameAuditRecord,
 )
+
+
+def detect_region_temp_zone_full_outages(frame: AssembledFeatureFrame) -> list[dict[str, Any]]:
+    """Find (city_region, temp_zone) groups where every distinct darkstore is silenced.
+
+    A group counts as fully out when all unique darkstores contributing rows to that
+    group carry the heartbeat-silent degradation. This fires regardless of the
+    frame-wide fallback ratio, because an entire regional/temperature tier losing
+    live telemetry is operationally critical even when it is a small slice of the
+    total fleet.
+    """
+    group_all_stores: dict[tuple[str, str], set[str]] = defaultdict(set)
+    group_silent_stores: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for row in frame.rows:
+        key = (row.city_region, row.temp_zone)
+        group_all_stores[key].add(row.darkstore_id)
+        if DEGR_HEARTBEAT_SILENT in row.degradation_codes:
+            group_silent_stores[key].add(row.darkstore_id)
+
+    full_outages: list[dict[str, Any]] = []
+    for key in sorted(group_all_stores):
+        all_stores = group_all_stores[key]
+        silent_stores = group_silent_stores[key]
+        if all_stores and all_stores == silent_stores:
+            full_outages.append(
+                {
+                    "city_region": key[0],
+                    "temp_zone": key[1],
+                    "darkstore_count": len(all_stores),
+                    "darkstore_ids": sorted(all_stores),
+                }
+            )
+    return full_outages
 
 
 def build_audit_record_from_frame(
@@ -32,16 +69,32 @@ def build_audit_record_from_frame(
     degr_counter: Counter[str] = Counter()
     prior_tiers: Counter[str] = Counter()
     source_versions: Counter[str] = Counter()
+    stale_rows = 0
+    observed_hashes: Counter[str] = Counter()
     for row in frame.rows:
         for code in row.degradation_codes:
             degr_counter[code] += 1
         prior_tiers[row.prior_tier] += 1
         source_versions[row.contract_version] += 1
+        if row.is_contract_stale:
+            stale_rows += 1
+            observed_hashes[row.observed_config_hash] += 1
 
     hash_matched = (
         not expected_config_hash or frame.config_hash == expected_config_hash
     )
-    alert_triggered = (fallback_ratio > max_fallback_ratio_alert) or (not hash_matched)
+
+    full_outages = detect_region_temp_zone_full_outages(frame)
+
+    alert_reasons: list[str] = []
+    if fallback_ratio > max_fallback_ratio_alert:
+        alert_reasons.append(ALERT_FALLBACK_RATIO)
+    if not hash_matched:
+        alert_reasons.append(ALERT_CONFIG_HASH_MISMATCH)
+    if full_outages:
+        alert_reasons.append(ALERT_REGION_TEMP_ZONE_FULL_OUTAGE)
+    alert_triggered = bool(alert_reasons)
+
     lineage_summary: dict[str, Any] = {
         "expected_config_hash": expected_config_hash,
         "hash_matched": hash_matched,
@@ -49,11 +102,16 @@ def build_audit_record_from_frame(
         "contract_versions": dict(sorted(source_versions.items())),
         "pit_dropped_future_events": frame.pit_summary.dropped_future_leak_events,
         "quarantined_event_ids": list(frame.pit_summary.quarantined_event_ids),
+        "stale_contract_rows": stale_rows,
+        "stale_observed_hashes": dict(sorted(observed_hashes.items())),
+        "region_temp_zone_full_outages": full_outages,
         "row_signatures": [
             {
                 "darkstore_id": r.darkstore_id,
                 "sku_id": r.sku_id,
                 "row_signature": r.signature_hash(),
+                "observed_config_hash": r.observed_config_hash,
+                "stale_signal_trust": round(r.stale_signal_trust, 6),
             }
             for r in frame.rows
         ],
@@ -68,6 +126,7 @@ def build_audit_record_from_frame(
         fallback_rows=fallback_rows,
         fallback_ratio=fallback_ratio,
         alert_triggered=alert_triggered,
+        alert_reasons=tuple(alert_reasons),
         degradation_counts=dict(sorted(degr_counter.items())),
         lineage_summary=lineage_summary,
         created_at=utc_now_iso(),
@@ -107,6 +166,7 @@ def persist_audit_record(db: ReplenWalDatabase, record: FrameAuditRecord) -> Non
                 json.dumps(
                     {
                         "alert_triggered": record.alert_triggered,
+                        "alert_reasons": list(record.alert_reasons),
                         "lineage_summary": record.lineage_summary,
                     },
                     sort_keys=True,
@@ -149,6 +209,7 @@ def query_recent_audit_records(
                 fallback_rows=int(row["fallback_rows"]),
                 fallback_ratio=float(row["fallback_ratio"]),
                 alert_triggered=bool(lineage_blob.get("alert_triggered", False)),
+                alert_reasons=tuple(lineage_blob.get("alert_reasons", ())),
                 degradation_counts={str(k): int(v) for k, v in degr_counts.items()},
                 lineage_summary=dict(lineage_blob.get("lineage_summary", {})),
                 created_at=str(row["created_at"]),

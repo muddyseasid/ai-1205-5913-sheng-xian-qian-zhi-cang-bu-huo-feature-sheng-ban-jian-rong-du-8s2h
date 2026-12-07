@@ -23,12 +23,20 @@ class OutageBaselineFallbackService:
         prior_payload: Mapping[str, Any] | None = None,
         max_silence_sec: float = 180.0,
         active_config_hash: str = "init-v3",
+        stale_blend_window_sec: float = 900.0,
+        min_stale_trust: float = 0.15,
     ) -> None:
         if max_silence_sec <= 0.0:
             raise ValueError("max_silence_sec must be positive")
+        if stale_blend_window_sec <= 0.0:
+            raise ValueError("stale_blend_window_sec must be positive")
+        if not 0.0 <= min_stale_trust <= 1.0:
+            raise ValueError("min_stale_trust must lie within [0.0, 1.0]")
         self._raw_payload = dict(prior_payload or {})
         self._prior_index = PriorCatalogIndex(self._raw_payload)
         self.max_silence_sec = float(max_silence_sec)
+        self.stale_blend_window_sec = float(stale_blend_window_sec)
+        self.min_stale_trust = float(min_stale_trust)
         self._active_config_hash = active_config_hash
         self._decision_cache: dict[tuple[str, str, str], FallbackDecision] = {}
         self._invalidation_count: int = 0
@@ -49,7 +57,12 @@ class OutageBaselineFallbackService:
         return self._invalidation_count
 
     def notify_contract_hash_changed(self, new_config_hash: str) -> bool:
-        """Invalidate cached fallback resolutions when contract config_hash changes."""
+        """Invalidate cached fallback resolutions when contract config_hash changes.
+
+        Any fallback result computed under a previous fingerprint is unsafe to reuse
+        because the binning edges and canonicalization changed, so the whole decision
+        cache is dropped and the prior index rebuilt.
+        """
         if not new_config_hash:
             raise ValueError("new_config_hash cannot be empty")
         if new_config_hash != self._active_config_hash:
@@ -87,6 +100,8 @@ class OutageBaselineFallbackService:
             max_silence_sec=self.max_silence_sec,
             active_config_hash=self._active_config_hash,
             observed_config_hash=observed_config_hash,
+            stale_blend_window_sec=self.stale_blend_window_sec,
+            min_stale_trust=self.min_stale_trust,
         )
         if use_cache:
             self._decision_cache[cache_key] = decision
